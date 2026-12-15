@@ -576,8 +576,16 @@ function update() {
     if (lacks.length) fails.push(`${short} ${lacks.join('・')}`);
     html += status(label, !lacks.length, parts.map(([have, min, n]) => `${n} ${need(have, min)}`).join('・'));
   };
+  // 3年終了時は1・2年の必修、4年終了時は1〜3年の必修を（追認で）すべて修得していることが進級に必要
+  const reqUpTo = last => {
+    const list = subjects.filter(s => s.req && s.g <= last);
+    return [list.length - list.filter(s => dropped.has(s)).length, list.length,
+      `${last === 2 ? '1・2' : '1〜' + last}年必修`];
+  };
   for (const g of [1, 2, 3, 4]) {
-    check(`${g}年 → ${g + 1}年 進級`, `${g}→${g + 1}年進級`, [[per[g - 1].cumTotal, R.promote[g], '累計']]);
+    const parts = [[per[g - 1].cumTotal, R.promote[g], '累計']];
+    if (g >= 3) parts.push(reqUpTo(g - 1));
+    check(`${g}年 → ${g + 1}年 進級`, `${g}→${g + 1}年進級`, parts);
   }
   check('卒業見込みライン（4年終了時）', '卒業見込み', [
     [p4.cumGeneral, R.recommend.general, '一般'], [p4.cumMajor, R.recommend.major, '専門'], [p4.cumTotal, R.recommend.total, '計']]);
