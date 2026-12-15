@@ -581,8 +581,11 @@ function update() {
   }
   check('卒業見込みライン（4年終了時）', '卒業見込み', [
     [p4.cumGeneral, R.recommend.general, '一般'], [p4.cumMajor, R.recommend.major, '専門'], [p4.cumTotal, R.recommend.total, '計']]);
+  const reqAll = subjects.filter(s => s.req);
   check('卒業（5年終了時）', '卒業', [
-    [p5.cumGeneral, R.graduate.general, '一般'], [p5.cumMajor, R.graduate.major, '専門'], [p5.cumTotal, R.graduate.total, '計']]);
+    [p5.cumGeneral, R.graduate.general, '一般'], [p5.cumMajor, R.graduate.major, '専門'], [p5.cumTotal, R.graduate.total, '計'],
+    // 卒業には必修科目をすべて修得していることが必要
+    [reqAll.length - dropped.size, reqAll.length, '必修科目']]);
   check('安全を持った卒業ライン（5年終了時）', '安全ライン', [[p5.cumTotal, R.request.total, '累計']]);
   $('checks').innerHTML = html;
   $('mbFails').innerHTML = fails.length
