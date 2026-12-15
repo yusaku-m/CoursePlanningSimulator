@@ -32,7 +32,7 @@ header { position: sticky; top: 0; z-index: 20; background: var(--panel); border
 /* スマホ：タイトル → リンクコピー → 入学年度 → 現在の学年 → 必修を隠す → 特別学修 の順 */
 @media (max-width: 960px) {
   header .inner > * { order: 9; }
-  header h1 { order: 0; }
+  header .inner > h1 { order: 0; }
   #copyLink { order: 1; }
   header .h-cohort { order: 2; }
   header .h-grade { order: 3; }
