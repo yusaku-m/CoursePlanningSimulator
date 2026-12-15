@@ -259,6 +259,37 @@ let reqOrder = [];   // 未修得必修のビット順
 let dropped = new Set();  // 未修得（不合格）とする必修科目
 let allowDup = false;
 
+// どちらか一方を履修する必修科目：同じ学年にそろっていれば1行にまとめ、単位・時数は1科目分だけ数える
+const REQUIRED_ALTERNATIVES = [
+  ['芸術（美術）', '芸術（音楽）'],
+  ['国語Ⅲ', '日本語'],
+];
+const ALT_NOTE = { '日本語': '留学生' };
+
+function mergeAlternatives(list) {
+  const out = [];
+  for (const s of list) {
+    if (!s.req) { out.push(s); continue; }
+    const set = REQUIRED_ALTERNATIVES.find(a => a.includes(s.name));
+    const head = set && out.find(o => o.req && o.g === s.g && o.alts && set.includes(o.alts[0].name));
+    if (head) {
+      if (!head.alts.some(a => a.name === s.name)) {
+        head.alts.push(s);
+        head.alts.sort((a, b) => set.indexOf(a.name) - set.indexOf(b.name));
+        head.name = head.alts.map(a => a.name).join('/');
+      }
+      s.mergedInto = head;  // セーブコードではどちらのビットもまとめた行を指す
+      continue;
+    }
+    if (set) {
+      const merged = { ...s, alts: [s] };
+      out.push(merged);
+      s.mergedInto = merged;
+    } else out.push(s);
+  }
+  return out;
+}
+
 function loadCohort(e) {
   cohort = e;
   const all = DATA[e].map(([g, year, cat, req, name, study, cr, h, term, code, sylYear]) =>
@@ -268,10 +299,10 @@ function loadCohort(e) {
     const a = assignedGrade(s.name);
     return a && a !== s.g && all.some(o => o.g === a && o.name === s.name);
   };
-  subjects = all.filter(s => !hidden(s));
+  subjects = mergeAlternatives(all.filter(s => !hidden(s)));
   electives = subjects.filter(s => !s.req);
   bitOrder = all.filter(s => !s.req).map(s => hidden(s) ? null : s);
-  reqOrder = all.filter(s => s.req).map(s => hidden(s) ? null : s);
+  reqOrder = all.filter(s => s.req).map(s => hidden(s) ? null : s.mergedInto || s);
   selected = new Set();
   specialSel = new Map();
   dropped = new Set();
@@ -387,10 +418,12 @@ function renderGrades() {
     for (const s of list) {
       const tr = document.createElement('tr');
       tr.className = s.req ? 'req' : 'sel';
-      const url = `https://syllabus.kosen-k.go.jp/Pages/PublicSyllabus?school_id=39&department_id=31&subject_code=${s.code}&year=${s.sylYear}&lang=ja`;
+      const url = o => `https://syllabus.kosen-k.go.jp/Pages/PublicSyllabus?school_id=39&department_id=31&subject_code=${o.code}&year=${o.sylYear}&lang=ja`;
+      const link = o => `<a href="${url(o)}" target="_blank" rel="noopener">${o.name}</a>`
+        + (s.alts && ALT_NOTE[o.name] ? `<span class="muted">（${ALT_NOTE[o.name]}）</span>` : '');
       tr.innerHTML = `
         <td><input type="checkbox" class="check" aria-label="${s.name}"></td>
-        <td class="name"><a href="${url}" target="_blank" rel="noopener">${s.name}</a></td>
+        <td class="name">${(s.alts || [s]).map(link).join(' / ')}</td>
         <td><span class="badge ${s.cat === 0 ? 'b-gen' : 'b-pro'}">${s.cat === 0 ? '一般' : '専門'}</span></td>
         <td><span class="badge ${s.req ? 'b-req' : 'b-sel'}">${s.req ? '必修' : '選択'}</span></td>
         <td class="num">${s.cr}${s.study ? ' <span class="b-study">学修</span>' : ''}</td>
