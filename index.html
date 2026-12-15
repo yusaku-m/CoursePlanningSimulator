@@ -58,7 +58,11 @@ th .arrow { color: var(--accent); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 td.name { white-space: normal; min-width: 10em; }
 tr.req td { background: var(--req-row); }
-body.hide-req tr.req { display: none; }
+body.hide-req tr.req:not(.dropped) { display: none; }
+tr.req { cursor: pointer; }
+tr.req:hover td { background: var(--accent-soft); }
+tr.req.dropped td { background: var(--ng-soft); }
+tr.req.dropped td.name::after { content: "（未修得）"; color: var(--ng); font-size: 12px; }
 #special { display: none; }
 body.show-special #special { display: block; }
 #special select { padding: 1px 4px; font-size: 12px; }
@@ -135,9 +139,10 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--m
   </div>
   <aside>
     <div class="card">
-      <h2>修得単位（必修はすべて合格と仮定）</h2>
+      <h2>修得単位</h2>
       <table class="summary" id="summary"></table>
       <div class="muted" id="specialNote"></div>
+      <div class="muted" id="droppedNote"></div>
     </div>
     <div class="card">
       <h2>要件チェック</h2>
@@ -151,7 +156,9 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--m
     <div class="card">
       <h2>オプション</h2>
       <p class="muted" style="margin-top:0">状態はこの端末のブラウザに自動保存されます。「現状のリンクをコピー」で選択状態ごと共有できます。</p>
+      <p class="muted">必修科目も、チェックを外すと未修得（不合格）として計算します。</p>
       <label class="muted"><input type="checkbox" id="allowDup"> 同名の選択科目を複数学年で履修できるようにする</label>
+      <p style="margin-bottom:0"><button id="resetReq">必修をすべて修得に戻す</button></p>
     </div>
   </aside>
 </main>
@@ -248,6 +255,8 @@ let electives = [];  // subjects の選択科目
 let bitOrder = [];   // セーブコードのビット順（学年割当で隠した科目も含む）
 let selected = new Set();
 let specialSel = new Map();  // 特別学修 → 認定学年
+let reqOrder = [];   // 未修得必修のビット順
+let dropped = new Set();  // 未修得（不合格）とする必修科目
 let allowDup = false;
 
 function loadCohort(e) {
@@ -262,37 +271,52 @@ function loadCohort(e) {
   subjects = all.filter(s => !hidden(s));
   electives = subjects.filter(s => !s.req);
   bitOrder = all.filter(s => !s.req).map(s => hidden(s) ? null : s);
+  reqOrder = all.filter(s => s.req).map(s => hidden(s) ? null : s);
   selected = new Set();
   specialSel = new Map();
+  dropped = new Set();
 }
 
-// ---- セーブコード：先頭1文字=入学年度、残り=選択科目ビット列のbase64url ----
+// ---- セーブコード：先頭1文字=入学年度、続いて選択科目ビット列のbase64url ----
 // 特別学修があれば「.」に続けて、1件につき2文字（番号×5＋認定学年−1 の12ビット）を並べる
-function encode() {
-  const bytes = new Uint8Array(Math.ceil(bitOrder.length / 8));
-  bitOrder.forEach((s, i) => { if (s && selected.has(s)) bytes[i >> 3] |= 1 << (i & 7); });
+// 未修得の必修があれば「~」に続けて、必修ビット列のbase64url
+function packBits(order, set) {
+  const bytes = new Uint8Array(Math.ceil(order.length / 8));
+  order.forEach((s, i) => { if (s && set.has(s)) bytes[i >> 3] |= 1 << (i & 7); });
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === 0) end--;
-  const b64 = btoa(String.fromCharCode(...bytes.slice(0, end)))
+  return btoa(String.fromCharCode(...bytes.slice(0, end)))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function unpackBits(bin, order, set) {
+  order.forEach((s, i) => {
+    if (!s) return;
+    const b = bin.charCodeAt(i >> 3);
+    if (b && (b >> (i & 7)) & 1) set.add(s);
+  });
+}
+
+const fromB64 = t => atob(t.replace(/-/g, '+').replace(/_/g, '/'));
+
+function encode() {
   const sp = [...specialSel].map(([it, g]) => { const n = it.i * 5 + g - 1; return B64[n >> 6] + B64[n & 63]; }).join('');
-  return (cohort - COHORTS[0]).toString(36) + b64 + (sp ? '.' + sp : '');
+  return (cohort - COHORTS[0]).toString(36) + packBits(bitOrder, selected)
+    + (sp ? '.' + sp : '') + (dropped.size ? '~' + packBits(reqOrder, dropped) : '');
 }
 
 function decode(code) {
   code = (code || '').trim().replace(/^#/, '');
-  if (!/^[0-9a-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$/.test(code)) return false;
-  const [main, sp = ''] = code.split('.');
+  if (!/^[0-9a-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?(~[A-Za-z0-9_-]*)?$/.test(code)) return false;
+  const [head, req = ''] = code.split('~');
+  const [main, sp = ''] = head.split('.');
   const e = COHORTS[0] + parseInt(main[0], 36);
   if (!DATA[e]) return false;
-  let bin;
-  try { bin = atob(main.slice(1).replace(/-/g, '+').replace(/_/g, '/')); } catch { return false; }
+  let bin, reqBin;
+  try { bin = fromB64(main.slice(1)); reqBin = fromB64(req); } catch { return false; }
   loadCohort(e);
-  bitOrder.forEach((s, i) => {
-    if (!s) return;
-    const b = bin.charCodeAt(i >> 3);
-    if (b && (b >> (i & 7)) & 1) selected.add(s);
-  });
+  unpackBits(bin, bitOrder, selected);
+  unpackBits(reqBin, reqOrder, dropped);
   for (let k = 0; k + 1 < sp.length; k += 2) {
     const n = B64.indexOf(sp[k]) * 64 + B64.indexOf(sp[k + 1]);
     const it = SPECIAL[Math.floor(n / 5)];
@@ -302,7 +326,7 @@ function decode(code) {
 }
 
 // ---- 集計 ----
-const isTaken = s => s.req || selected.has(s);
+const isTaken = s => s.req ? !dropped.has(s) : selected.has(s);
 
 function totals() {
   const per = [1, 2, 3, 4, 5].map(g => ({ g, general: 0, major: 0 }));
@@ -321,7 +345,8 @@ function weeklyHours(g) {
   const q = [0, 0, 0, 0];
   let intensive = [];
   for (const s of subjects) {
-    if (s.g !== g || !isTaken(s)) continue;
+    // 未修得の必修も授業には出ているので時数に含める
+    if (s.g !== g || !(s.req || selected.has(s))) continue;
     s.h.forEach((v, i) => q[i] += v);
     if (s.term === '集中') intensive.push(s.name);
   }
@@ -364,7 +389,7 @@ function renderGrades() {
       tr.className = s.req ? 'req' : 'sel';
       const url = `https://syllabus.kosen-k.go.jp/Pages/PublicSyllabus?school_id=39&department_id=31&subject_code=${s.code}&year=${s.sylYear}&lang=ja`;
       tr.innerHTML = `
-        <td><input type="checkbox" class="check" ${s.req ? 'checked disabled' : ''} aria-label="${s.name}"></td>
+        <td><input type="checkbox" class="check" aria-label="${s.name}"></td>
         <td class="name"><a href="${url}" target="_blank" rel="noopener">${s.name}</a></td>
         <td><span class="badge ${s.cat === 0 ? 'b-gen' : 'b-pro'}">${s.cat === 0 ? '一般' : '専門'}</span></td>
         <td><span class="badge ${s.req ? 'b-req' : 'b-sel'}">${s.req ? '必修' : '選択'}</span></td>
@@ -372,14 +397,11 @@ function renderGrades() {
         <td><span class="badge b-term">${s.term}</span></td>
         <td class="hours">${s.term === '集中' ? '集中講義' : hoursText(s.h)}</td>`;
       s.tr = tr;
-      if (!s.req) {
-        s.row = tr;
-        s.box = tr.querySelector('input');
-        tr.addEventListener('click', ev => {
-          if (ev.target.closest('a')) return;
-          toggle(s, ev.target === s.box ? s.box.checked : !selected.has(s));
-        });
-      }
+      s.box = tr.querySelector('input');
+      tr.addEventListener('click', ev => {
+        if (ev.target.closest('a')) return;
+        toggle(s, ev.target === s.box ? s.box.checked : !isTaken(s));
+      });
       tbody.appendChild(tr);
     }
     root.appendChild(card);
@@ -475,7 +497,9 @@ function sameName(s) {
 }
 
 function toggle(s, on) {
-  if (on) {
+  if (s.req) {
+    if (on) dropped.delete(s); else dropped.add(s);
+  } else if (on) {
     selected.add(s);
     if (!allowDup) sameName(s).forEach(o => selected.delete(o));
   } else {
@@ -506,9 +530,18 @@ function update() {
   for (const s of electives) {
     const on = selected.has(s);
     s.box.checked = on;
-    s.row.classList.toggle('on', on);
-    s.row.classList.toggle('conflict', !on && !allowDup && sameName(s).some(o => selected.has(o)));
+    s.tr.classList.toggle('on', on);
+    s.tr.classList.toggle('conflict', !on && !allowDup && sameName(s).some(o => selected.has(o)));
   }
+  for (const s of subjects) {
+    if (!s.req) continue;
+    s.box.checked = !dropped.has(s);
+    s.tr.classList.toggle('dropped', dropped.has(s));
+  }
+  const dl = subjects.filter(s => dropped.has(s));
+  $('droppedNote').innerHTML = dl.length
+    ? `<span class="short">未修得の必修 ${dl.length}科目（${dl.reduce((a, s) => a + s.cr, 0)}単位）</span>：${dl.map(s => `${s.g}年 ${s.name}`).join('、')}`
+    : '必修はすべて修得として計算しています。';
   let spGeneral = 0, spMajor = 0;
   for (const it of SPECIAL) {
     const g = specialSel.get(it);
@@ -620,6 +653,7 @@ $('cohort').onchange = () => {
   render();
 };
 $('copyLink').onclick = () => copy(location.href.split('#')[0] + '#' + encode(), 'リンクをコピーしました');
+$('resetReq').onclick = () => { dropped.clear(); update(); };
 $('allowDup').onchange = () => {
   allowDup = $('allowDup').checked;
   try { localStorage.setItem(DUP_KEY, allowDup ? '1' : '0'); } catch {}
@@ -646,8 +680,8 @@ $('showSpecial').onchange = () => {
 try { $('showSpecial').checked = localStorage.getItem(SHOW_SPECIAL_KEY) === '1'; } catch {}
 let saved = null;
 try { saved = localStorage.getItem(STORAGE_KEY); } catch {}
-// 自動保存は選択科目があるときだけ復元する（何も選んでいなければ初期値の入学年度で始める）
-if (!decode(location.hash) && !(decode(saved) && (selected.size || specialSel.size))) loadCohort(DEFAULT_COHORT);
+// 自動保存は選択科目・特別学修・未修得の必修があるときだけ復元する（何も選んでいなければ初期値の入学年度で始める）
+if (!decode(location.hash) && !(decode(saved) && (selected.size || specialSel.size || dropped.size))) loadCohort(DEFAULT_COHORT);
 // 特別学修を選んだ状態で開いたときは表を見せる
 if (specialSel.size) $('showSpecial').checked = true;
 document.body.classList.toggle('show-special', $('showSpecial').checked);
