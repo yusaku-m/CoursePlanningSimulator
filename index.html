@@ -116,6 +116,7 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--m
   <div class="inner">
     <h1>履修シミュレータ <span class="muted">香川高専 機械工学科（2019年度以降入学者）</span></h1>
     <label>入学年度 <select id="cohort"></select></label>
+    <label>現在の学年 <select id="nowGrade"><option value="0">指定なし</option></select></label>
     <label><input type="checkbox" id="hideReq"> 必修科目を隠す</label>
     <label><input type="checkbox" id="showSpecial"> 特別学修（資格等）を表示</label>
     <button class="primary" id="copyLink">現状のリンクをコピー</button>
@@ -244,6 +245,7 @@ const STORAGE_KEY = 'cps.state.v1';
 const DUP_KEY = 'cps.allowDup';
 const HIDE_REQ_KEY = 'cps.hideReq';
 const SHOW_SPECIAL_KEY = 'cps.showSpecial';
+const NOW_GRADE_KEY = 'cps.nowGrade';
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const COHORTS = Object.keys(DATA).map(Number).sort();
 const $ = id => document.getElementById(id);
@@ -603,8 +605,11 @@ function update() {
   const p4 = per[3], p5 = per[4], R = RULES;
   let html = '';
   const fails = [];  // スマホ下部バー用の不足要件
-  // parts: [修得, 必要, 名称] の並び
-  const check = (label, short, parts) => {
+  // parts: [修得, 必要, 名称] の並び。end はその要件を判定する学年（その学年の終了時）
+  // 現在の学年が指定されていれば、すでに終わった学年の要件は出さない
+  const nowGrade = +$('nowGrade').value;
+  const check = (label, short, parts, end) => {
+    if (end < nowGrade) return;
     const lacks = parts.filter(([have, min]) => have < min).map(([have, min, n]) => `${n}あと${min - have}`);
     if (lacks.length) fails.push(`${short} ${lacks.join('・')}`);
     html += status(label, !lacks.length, parts.map(([have, min, n]) => `${n} ${need(have, min)}`).join('・'));
@@ -618,16 +623,17 @@ function update() {
   for (const g of [1, 2, 3, 4]) {
     const parts = [[per[g - 1].cumTotal, R.promote[g], '累計']];
     if (g >= 3) parts.push(reqUpTo(g - 1));
-    check(`${g}年 → ${g + 1}年 進級`, `${g}→${g + 1}年進級`, parts);
+    check(`${g}年 → ${g + 1}年 進級`, `${g}→${g + 1}年進級`, parts, g);
   }
   check('卒業見込みライン（4年終了時）', '卒業見込み', [
-    [p4.cumGeneral, R.recommend.general, '一般'], [p4.cumMajor, R.recommend.major, '専門'], [p4.cumTotal, R.recommend.total, '計']]);
+    [p4.cumGeneral, R.recommend.general, '一般'], [p4.cumMajor, R.recommend.major, '専門'], [p4.cumTotal, R.recommend.total, '計']], 4);
   const reqAll = subjects.filter(s => s.req);
   check('卒業（5年終了時）', '卒業', [
     [p5.cumGeneral, R.graduate.general, '一般'], [p5.cumMajor, R.graduate.major, '専門'], [p5.cumTotal, R.graduate.total, '計'],
     // 卒業には必修科目をすべて修得していることが必要
-    [reqAll.length - dropped.size, reqAll.length, '必修科目']]);
-  check('安全を持った卒業ライン（5年終了時）', '安全ライン', [[p5.cumTotal, R.request.total, '累計']]);
+    [reqAll.length - dropped.size, reqAll.length, '必修科目']], 5);
+  check('安全を持った卒業ライン（5年終了時）', '安全ライン', [[p5.cumTotal, R.request.total, '累計']], 5);
+  if (nowGrade > 1) html += `<p class="muted" style="margin:6px 0 0">${nowGrade - 1}年までに判定済みの要件は省略しています（現在の学年：${nowGrade}年）。</p>`;
   $('checks').innerHTML = html;
   $('mbFails').innerHTML = fails.length
     ? fails.map(f => `<span class="pill ng">${f}</span>`).join('')
@@ -722,6 +728,12 @@ $('showSpecial').onchange = () => {
   fitBar();
 };
 try { $('showSpecial').checked = localStorage.getItem(SHOW_SPECIAL_KEY) === '1'; } catch {}
+$('nowGrade').innerHTML += [1, 2, 3, 4, 5].map(g => `<option value="${g}">${g}年</option>`).join('');
+try { $('nowGrade').value = localStorage.getItem(NOW_GRADE_KEY) || '0'; } catch {}
+$('nowGrade').onchange = () => {
+  try { localStorage.setItem(NOW_GRADE_KEY, $('nowGrade').value); } catch {}
+  update();
+};
 let saved = null;
 try { saved = localStorage.getItem(STORAGE_KEY); } catch {}
 // 自動保存は選択科目・特別学修・未修得の必修があるときだけ復元する（何も選んでいなければ初期値の入学年度で始める）
