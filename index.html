@@ -61,6 +61,8 @@ tr.req td { background: var(--req-row); }
 body.hide-req tr.req:not(.dropped) { display: none; }
 tr.req { cursor: pointer; }
 tr.req:hover td { background: var(--accent-soft); }
+tr.req.locked { cursor: default; }
+tr.req.locked:hover td { background: var(--req-row); }
 tr.req.dropped td { background: var(--ng-soft); }
 tr.req.dropped td.name::after { content: "（未修得）"; color: var(--ng); font-size: 12px; }
 #special { display: none; }
@@ -157,7 +159,7 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--m
     <div class="card">
       <h2>オプション</h2>
       <p class="muted" style="margin-top:0">状態はこの端末のブラウザに自動保存されます。「現状のリンクをコピー」で選択状態ごと共有できます。</p>
-      <p class="muted">必修科目も、チェックを外すと未修得（不合格）として計算します。</p>
+      <p class="muted">必修科目も、チェックを外すと未修得（不合格）として計算します。現在の学年が4年なら1・2年、5年なら1〜3年の必修は進級要件により修得済みとして固定します。</p>
       <label class="muted"><input type="checkbox" id="allowDup"> 同名の選択科目を複数学年で履修できるようにする</label>
       <p style="margin-bottom:0"><button id="resetReq">必修をすべて修得に戻す</button></p>
     </div>
@@ -245,7 +247,6 @@ const STORAGE_KEY = 'cps.state.v1';
 const DUP_KEY = 'cps.allowDup';
 const HIDE_REQ_KEY = 'cps.hideReq';
 const SHOW_SPECIAL_KEY = 'cps.showSpecial';
-const NOW_GRADE_KEY = 'cps.nowGrade';
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const COHORTS = Object.keys(DATA).map(Number).sort();
 const $ = id => document.getElementById(id);
@@ -260,6 +261,12 @@ let specialSel = new Map();  // 特別学修 → 認定学年
 let reqOrder = [];   // 未修得必修のビット順
 let dropped = new Set();  // 未修得（不合格）とする必修科目
 let allowDup = false;
+let nowGrade = 0;  // 現在の学年（0=指定なし）
+
+// 4年に進級していれば1・2年の必修、5年なら1〜3年の必修は修得済み（進級要件）なので、未修得にできない
+const reqLockedUpTo = () => nowGrade >= 5 ? 3 : nowGrade >= 4 ? 2 : 0;
+const isLocked = s => s.req && s.g <= reqLockedUpTo();
+const clearLockedDropped = () => { for (const s of [...dropped]) if (isLocked(s)) dropped.delete(s); };
 
 // どちらか一方を履修する必修科目：同じ学年にそろっていれば1行にまとめ、単位・時数は1科目分だけ数える
 const REQUIRED_ALTERNATIVES = [
@@ -313,6 +320,7 @@ function loadCohort(e) {
 // ---- セーブコード：先頭1文字=入学年度、続いて選択科目ビット列のbase64url ----
 // 特別学修があれば「.」に続けて、1件につき2文字（番号×5＋認定学年−1 の12ビット）を並べる
 // 未修得の必修があれば「~」に続けて、必修ビット列のbase64url
+// 現在の学年を指定していれば、最後に「!」と学年
 function packBits(order, set) {
   const bytes = new Uint8Array(Math.ceil(order.length / 8));
   order.forEach((s, i) => { if (s && set.has(s)) bytes[i >> 3] |= 1 << (i & 7); });
@@ -335,13 +343,14 @@ const fromB64 = t => atob(t.replace(/-/g, '+').replace(/_/g, '/'));
 function encode() {
   const sp = [...specialSel].map(([it, g]) => { const n = it.i * 5 + g - 1; return B64[n >> 6] + B64[n & 63]; }).join('');
   return (cohort - COHORTS[0]).toString(36) + packBits(bitOrder, selected)
-    + (sp ? '.' + sp : '') + (dropped.size ? '~' + packBits(reqOrder, dropped) : '');
+    + (sp ? '.' + sp : '') + (dropped.size ? '~' + packBits(reqOrder, dropped) : '') + (nowGrade ? '!' + nowGrade : '');
 }
 
 function decode(code) {
   code = (code || '').trim().replace(/^#/, '');
-  if (!/^[0-9a-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?(~[A-Za-z0-9_-]*)?$/.test(code)) return false;
-  const [head, req = ''] = code.split('~');
+  if (!/^[0-9a-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?(~[A-Za-z0-9_-]*)?(![1-5])?$/.test(code)) return false;
+  const [body, grade = '0'] = code.split('!');
+  const [head, req = ''] = body.split('~');
   const [main, sp = ''] = head.split('.');
   const e = COHORTS[0] + parseInt(main[0], 36);
   if (!DATA[e]) return false;
@@ -350,6 +359,8 @@ function decode(code) {
   loadCohort(e);
   unpackBits(bin, bitOrder, selected);
   unpackBits(reqBin, reqOrder, dropped);
+  nowGrade = +grade;
+  clearLockedDropped();
   for (let k = 0; k + 1 < sp.length; k += 2) {
     const n = B64.indexOf(sp[k]) * 64 + B64.indexOf(sp[k + 1]);
     const it = SPECIAL[Math.floor(n / 5)];
@@ -532,6 +543,7 @@ function sameName(s) {
 }
 
 function toggle(s, on) {
+  if (isLocked(s)) { update(); return; }
   if (s.req) {
     if (on) dropped.delete(s); else dropped.add(s);
   } else if (on) {
@@ -570,8 +582,12 @@ function update() {
   }
   for (const s of subjects) {
     if (!s.req) continue;
+    const locked = isLocked(s);
     s.box.checked = !dropped.has(s);
+    s.box.disabled = locked;
     s.tr.classList.toggle('dropped', dropped.has(s));
+    s.tr.classList.toggle('locked', locked);
+    s.tr.title = locked ? `${nowGrade}年に進級しているので修得済みです` : '';
   }
   const dl = subjects.filter(s => dropped.has(s));
   $('droppedNote').innerHTML = dl.length
@@ -607,7 +623,6 @@ function update() {
   const fails = [];  // スマホ下部バー用の不足要件
   // parts: [修得, 必要, 名称] の並び。end はその要件を判定する学年（その学年の終了時）
   // 現在の学年が指定されていれば、すでに終わった学年の要件は出さない
-  const nowGrade = +$('nowGrade').value;
   const check = (label, short, parts, end) => {
     if (end < nowGrade) return;
     const lacks = parts.filter(([have, min]) => have < min).map(([have, min, n]) => `${n}あと${min - have}`);
@@ -668,6 +683,7 @@ window.addEventListener('resize', fitBar);
 
 function render() {
   $('cohort').value = cohort;
+  $('nowGrade').value = nowGrade;
   renderGrades();
   update();
 }
@@ -729,15 +745,15 @@ $('showSpecial').onchange = () => {
 };
 try { $('showSpecial').checked = localStorage.getItem(SHOW_SPECIAL_KEY) === '1'; } catch {}
 $('nowGrade').innerHTML += [1, 2, 3, 4, 5].map(g => `<option value="${g}">${g}年</option>`).join('');
-try { $('nowGrade').value = localStorage.getItem(NOW_GRADE_KEY) || '0'; } catch {}
 $('nowGrade').onchange = () => {
-  try { localStorage.setItem(NOW_GRADE_KEY, $('nowGrade').value); } catch {}
+  nowGrade = +$('nowGrade').value;
+  clearLockedDropped();
   update();
 };
 let saved = null;
 try { saved = localStorage.getItem(STORAGE_KEY); } catch {}
-// 自動保存は選択科目・特別学修・未修得の必修があるときだけ復元する（何も選んでいなければ初期値の入学年度で始める）
-if (!decode(location.hash) && !(decode(saved) && (selected.size || specialSel.size || dropped.size))) loadCohort(DEFAULT_COHORT);
+// 自動保存は選択科目・特別学修・未修得の必修・現在の学年があるときだけ復元する（何も選んでいなければ初期値の入学年度で始める）
+if (!decode(location.hash) && !(decode(saved) && (selected.size || specialSel.size || dropped.size || nowGrade))) { loadCohort(DEFAULT_COHORT); nowGrade = 0; }
 // 特別学修を選んだ状態で開いたときは表を見せる
 if (specialSel.size) $('showSpecial').checked = true;
 document.body.classList.toggle('show-special', $('showSpecial').checked);
