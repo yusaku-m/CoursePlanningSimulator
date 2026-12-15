@@ -29,6 +29,16 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 header { position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--line); padding: 12px 16px; }
 @media (max-width: 960px) { header { padding: 8px 16px; } header h1 .muted { display: none; } }
+/* スマホ：タイトル → リンクコピー → 入学年度 → 現在の学年 → 必修を隠す → 特別学修 の順 */
+@media (max-width: 960px) {
+  header .inner > * { order: 9; }
+  header h1 { order: 0; }
+  #copyLink { order: 1; }
+  header .h-cohort { order: 2; }
+  header .h-grade { order: 3; }
+  header .h-req { order: 4; }
+  header .h-special { order: 5; }
+}
 header .inner { max-width: 1280px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 h1 { font-size: 18px; margin: 0; margin-right: auto; }
 select, button, input[type=text] { font: inherit; color: var(--text); background: var(--panel);
@@ -117,10 +127,10 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; color: var(--m
 <header>
   <div class="inner">
     <h1>履修シミュレータ <span class="muted">香川高専 機械工学科（2019年度以降入学者）</span></h1>
-    <label>入学年度 <select id="cohort"></select></label>
-    <label>現在の学年 <select id="nowGrade"><option value="0">指定なし</option></select></label>
-    <label><input type="checkbox" id="hideReq"> 必修科目を隠す</label>
-    <label><input type="checkbox" id="showSpecial"> 特別学修（資格等）を表示</label>
+    <label class="h-cohort">入学年度 <select id="cohort"></select></label>
+    <label class="h-grade">現在の学年 <select id="nowGrade"><option value="0">指定なし</option></select></label>
+    <label class="h-req"><input type="checkbox" id="hideReq"> 必修科目を隠す</label>
+    <label class="h-special"><input type="checkbox" id="showSpecial"> 特別学修（資格等）を表示</label>
     <button class="primary" id="copyLink">現状のリンクをコピー</button>
   </div>
 </header>
